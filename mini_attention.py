@@ -1,4 +1,5 @@
 import os
+import math
 import random
 
 import torch
@@ -126,6 +127,81 @@ def prepare_data(config):
     dataloader = DataLoader(dataset, batch_size=config.batch_size, shuffle=True, drop_last=True)
 
     return dataloader, vocab
+
+# ------------------- 辅助函数：生成因果掩码 -------------------
+def generate_square_subsequent_mask(sz):
+    """
+    生成一个上三角矩阵，用于遮挡未来信息
+    sz: 序列长度
+    """
+    # 生成一个 sz x sz 的全1矩阵
+    mask = (torch.triu(torch.ones(sz, sz)) == 1).transpose(0, 1)
+    mask_10_10 = mask[:10,:10]
+    print("mask_10_10 bf: \n", mask_10_10)
+    mask = mask.float().masked_fill(mask == 0, float('-inf')).masked_fill(mask == 1, float(0.0))
+    mask_10_10 = mask[:10,:10]
+    print("mask_10_10 af: \n", mask_10_10)
+    return mask
+
+# ------------------- 核心类：Self-Attention 层 -------------------
+class SelfAttention(nn.Module):
+    def __init__(self, d_model):
+        """
+        初始化自注意力层
+        :param d_model: 模型的维度 (向量长度)
+        """
+        super(SelfAttention, self).__init__()
+        self.d_model = d_model
+
+        # 1. 定义 Q, K, V 的线性投影层
+        # 注意：这里是单头注意力，所以输出维度直接等于 d_model
+        # 如果是多头，这里会拆分成多个头
+        self.w_q = nn.Linear(d_model, d_model)
+        self.w_k = nn.Linear(d_model, d_model)
+        self.w_v = nn.Linear(d_model, d_model)
+    
+    def forward(self, x, mask=None):
+        """
+        前向传播
+        :param x: 输入张量, shape [batch_size, seq_len, d_model]
+        :param mask: 掩码张量, shape [seq_len, seq_len]
+        :return: Attention 输出, shape [batch_size, seq_len, d_model]
+        """
+        batch_size, seq_len, d_model = x.shape
+
+        # ------------------- 步骤 1: 线性投影生成 Q, K, V -------------------
+        # x -> Q, K, V
+        # 形状保持不变: [batch_size, seq_len, d_model]
+        Q = self.w_q(x)
+        K = self.w_k(x)
+        V = self.w_v(x)
+
+        scores = torch.matmul(Q, K.transpose(-2, -1))
+
+        # ------------------- 步骤 3: 缩放 -------------------
+        # 除以 sqrt(d_k) 防止梯度饱和
+        scores = scores / math.sqrt(d_model)
+
+        # ------------------- 步骤 4: Mask 掩码处理 -------------------
+        # 如果传入了 mask (通常在训练时需要)
+        if mask is not None:
+            # masked_fill: 将 mask 中为 -inf 的位置，把 score 替换为 -inf
+            # 这样在 softmax 后，这些位置的权重就会变成 0
+            # 注意维度广播：mask 是 [seq_len, seq_len]，会自动广播到 [batch, seq_len, seq_len]
+            scores = scores.masked_fill(mask == float('-inf'), float('-inf'))
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 # 实例化配置对象，供后续使用
